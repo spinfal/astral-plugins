@@ -10,7 +10,7 @@ authors = [{ name = "nick", id = "347884694408265729" }, { name = "spin", id = "
 [[plugins]]
 id = "rda.quote-card"
 name = "Quote Card"
-version = "0.2.1"
+version = "0.2.2"
 min_api_version = "0.1.27"
 description = "Turns a message into a shareable quote image from its long-press menu, with a preview and a choice of styles before you send it."
 icon = "ImageIcon"

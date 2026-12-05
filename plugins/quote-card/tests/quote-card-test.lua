@@ -18,6 +18,20 @@ local voids_calls = {}
 local voids_ok = true
 local voids_waiting
 local updates = 0
+local fetches = {}
+local fetch_fails = false
+local MENTIONED = {
+	{ id = "333", username = "carol", global_name = "Carol" },
+	{ id = "u1", username = "alice", global_name = "Alice" },
+}
+-- What Discord's API returns for a message in the test cache: the same message, plus its mentions.
+function around_copy(key)
+	local message = raw[key]
+	if not message then
+		return {}
+	end
+	return { { id = message.id, content = message.content, author = message.author, mentions = MENTIONED } }
+end
 local timers = {}
 local dismissed = 0
 -- Runs timers, and the timers those schedule, until none are left.
@@ -60,7 +74,7 @@ astral = {
 	},
 	snowflake = { timestamp = || -> 0 },
 	json = {
-		decode = |text| -> ({
+		decode = |text| -> text:find("^around:") and around_copy(text:sub(8)) or ({
 			attachments = { attachments = { { id = "0", upload_url = "https://upload.example/x", upload_filename = "up/quote.png" } } },
 			-- `?around=` answers with a list: the message itself when it exists.
 			message_list = { { id = "m2", content = "fetched text", author = { id = "u2", username = "zed" } } },
@@ -88,11 +102,30 @@ astral = {
 	},
 	discord = {
 		raw_message = |channel, id| -> raw[channel .. ":" .. id],
-		channel_guild = |channel| -> channel == "c1" and "g1" or nil,
-		guild = |id| -> id == "g1" and { name = "The Server" } or nil,
+		-- Permissions Quote Card doesn't ask for: using these again fails the tests.
+		channel_guild = function()
+			error("Quote Card doesn't have discord.guilds")
+		end,
+		guild = function()
+			error("Quote Card doesn't have discord.guilds")
+		end,
+		user = function()
+			error("Quote Card doesn't have discord.users")
+		end,
 		member = |guild, user| -> guild == "g1" and ({ u1 = { nick = "Nick" }, u2 = { avatar = "serverhash" } })[user] or nil,
-		user = |id| -> ({ ["333"] = { id = "333", username = "carol", global_name = "Carol" } })[id],
 		request = function(options, callback)
+			local channel, id = options.path:match("^/channels/(%w+)/messages%?around=(%w+)&limit=1$")
+			if channel and #request_responses == 0 and not fetch_fails then
+				-- Discord's copy of a cached message, which also names the people it mentions.
+				fetches[#fetches + 1] = options
+				callback({ ok = true, body = "around:" .. channel .. ":" .. id })
+				return
+			end
+			if channel and fetch_fails then
+				fetches[#fetches + 1] = options
+				callback({ ok = false, status = 500, body = "" })
+				return
+			end
 			requests[#requests + 1] = options
 			local response = table.remove(request_responses, 1) or { ok = true, body = "" }
 			callback(response)
@@ -171,11 +204,13 @@ astral = {
 dofile(arg[1])
 
 -- The card-layout tests below use the Dark style with server and date shown.
-values.style, values.server, values.date = "dark", true, true
+values.style, values.date = "dark", true
 
 local function node(channel, id, content)
 	return {
 		channel_id = channel,
+		-- astral passes the server of the long-pressed message along, no permission needed.
+		guild_id = channel == "c1" and "g1" or nil,
 		message_id = id,
 		message = || -> content and { content = content } or nil,
 	}
@@ -270,7 +305,7 @@ assert(drawn[3] == "code ▒▒▒", "spoilers stay hidden: " .. drawn[3])
 assert(drawn[4] == "quoted :blob:", drawn[4])
 assert(drawn[#drawn - 2] == "N", "avatar initial from the nickname")
 assert(drawn[#drawn - 1] == "Nick")
-assert(drawn[#drawn] == "@alice · The Server · 2026-12-04")
+assert(drawn[#drawn] == "@alice · 2026-12-04")
 
 -- The gradient runs from the style's first colour to its last.
 local rects = {}
@@ -359,15 +394,15 @@ request_responses = { { ok = false, status = 403, body = "" } }
 press("send")
 assert(#requests == 1 and toasts[#toasts] == "FAILED")
 
--- Server name and date can be hidden; the default style comes from settings.
-values.server, values.date, values.style = false, false, "light"
+-- The date can be hidden, and the default style comes from settings.
+values.date, values.style = false, "light"
 action(node("c1", "m1", "x"))
 local light = full(renders[#renders])
 drawn = texts(light)
 assert(light.background == 0xFFFFFFFF and drawn[#drawn] == "@alice")
-values.server, values.date, values.style = true, true, "dark"
+values.date, values.style = true, "dark"
 
--- Uncached messages are fetched; no guild means no server name.
+-- Uncached messages are fetched.
 requests = {}
 request_responses = { { ok = true, body = "message_list" } }
 action(node("c9", "m2", "x"))
@@ -455,7 +490,7 @@ end
 astral.image.measure = real_measure
 
 -- Classic is the default: avatar panel left, the quote centred right, no server or date.
-values.style, values.server, values.date, values.service = nil, nil, nil, false
+values.style, values.date, values.service = nil, nil, false
 action(node("c1", "m1", "x"))
 local classic = full(renders[#renders])
 assert(classic.width == 960 and classic.height == 504 and classic.background == 0xFF000000)
@@ -485,11 +520,11 @@ assert(math.abs(top - (504 - bottom)) <= 26, "the text block sits in the middle"
 assert(mounted.state.style == "classic" and find_item(sheet(), "buttons").buttons[1].style == "primary")
 
 -- Server and date can be added to the classic card too.
-values.server, values.date = true, true
+values.date = true
 action(node("c1", "m1", "x"))
 local with_details = full(renders[#renders])
-assert(with_details.items[#with_details.items].text == "The Server · 2026-12-04")
-values.server, values.date = nil, nil
+assert(with_details.items[#with_details.items].text == "2026-12-04")
+values.date = nil
 
 -- Long quotes get fewer, smaller lines and an ellipsis, staying inside the card.
 action(node("c1", "long", "x"))
@@ -504,7 +539,7 @@ assert(#lines >= 3 and lines[#lines].text:sub(-3) == "…")
 assert(lines[1].y >= 56 - 1, lines[1].y)
 
 -- Classic with the service on (the default): Voids draws it, with the real profile picture.
-values.style, values.server, values.date, values.service, values.color = nil, nil, nil, nil, nil
+values.style, values.date, values.service, values.color = nil, nil, nil, nil
 voids_calls, voids_waiting, updates = {}, nil, 0
 count = #renders
 action(node("c1", "m1", "x"))
@@ -591,6 +626,23 @@ assert(#voids_calls == calls + 1 and sheet().items[1].url == HOSTED)
 press("style", "dark")
 press("style", "classic")
 assert(#voids_calls == calls + 1, "asked once per sheet")
+values.style = nil
+
+-- Mentions get their names from Discord's copy of the message, and server nicknames still apply.
+-- A message without mentions is read from the phone alone.
+values.style, values.service = "dark", nil
+fetches = {}
+raw["c1:plain"] = { id = "plain", content = "no mentions here", author = { id = "u1", username = "alice" } }
+action(node("c1", "plain", "x"))
+assert(#fetches == 0, "no mentions, no request")
+raw["c1:both"] = { id = "both", content = "<@333> and <@u1>", author = { id = "u2", username = "bea" } }
+action(node("c1", "both", "x"))
+assert(#fetches == 1 and texts(full(renders[#renders]))[2] == "@Carol and @Nick", texts(full(renders[#renders]))[2])
+-- If that request fails, the cached message is still quoted, with a stand-in name.
+fetch_fails = true
+action(node("c1", "both", "x"))
+assert(texts(full(renders[#renders]))[2] == "@user and @user")
+fetch_fails = false
 values.style = nil
 
 print("quote-card ok")

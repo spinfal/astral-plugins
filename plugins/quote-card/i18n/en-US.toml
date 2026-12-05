@@ -20,7 +20,6 @@ SERVER_AVATAR_SUBTITLE = "Uses the picture someone set for this server instead o
 SERVICE_FAILED = "Couldn't reach the quote service, so this is the offline version without the profile picture."
 SHEET_FAILED = "Couldn't open the quote card preview"
 SHOW_DATE = "Show the date"
-SHOW_SERVER = "Show the server name"
 STYLE = "Style"
 STYLE_BLURPLE = "Blurple"
 STYLE_CLASSIC = "Classic"

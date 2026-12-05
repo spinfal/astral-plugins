@@ -50,7 +50,6 @@ for _, key in ipairs(STYLE_ORDER) do
 	style_options[#style_options + 1] = astral.settings.option(key, t(STYLE_LABEL[key]))
 end
 section:choice("style", t("DEFAULT_STYLE"), style_options, DEFAULT_STYLE)
-section:switch("server", t("SHOW_SERVER"), false, t("NOT_ON_SERVICE_CARDS"))
 section:switch("date", t("SHOW_DATE"), false, t("NOT_ON_SERVICE_CARDS"))
 section:switch("reply", t("REPLY"), false, t("REPLY_SUBTITLE"))
 section:switch("service", t("USE_SERVICE"), true, t("USE_SERVICE_SUBTITLE"))
@@ -79,8 +78,16 @@ local function display_name(user, guild_id)
 	return user.global_name or user.username
 end
 
-local function mention_name(id, guild_id)
-	return display_name(astral.discord.user(id), guild_id) or "user"
+-- Names for the people a message mentions, from Discord's copy of it (the phone's cached copy
+-- doesn't list them). Server nicknames still win.
+local function mention_names(message, guild_id)
+	local names = {}
+	for _, user in ipairs(type(message.mentions) == "table" and message.mentions or {}) do
+		if type(user) == "table" and user.id then
+			names[user.id] = display_name(user, guild_id)
+		end
+	end
+	return names
 end
 
 local SPOILER = "▒▒▒"
@@ -97,9 +104,9 @@ local function timestamp_text(seconds)
 end
 
 -- Turns Discord's markup into plain text a picture can show.
-local function plain_text(content, guild_id)
+local function plain_text(content, names)
 	local text = tostring(content or "")
-	text = text:gsub("<@!?(%d+)>", |id| -> "@" .. mention_name(id, guild_id))
+	text = text:gsub("<@!?([%w]+)>", |id| -> "@" .. (names[id] or "user"))
 	text = text:gsub("<@&%d+>", "@role")
 	text = text:gsub("<#%d+>", "#channel")
 	text = text:gsub("<a?(:[%w_]+:)%d+>", "%1")
@@ -301,9 +308,6 @@ local function portrait_spec(quote, style)
 	local size = portrait_text_size(quote.text)
 	local line_height = math.floor(size * 1.3)
 	local details = {}
-	if setting("server", false) and quote.server then
-		details[#details + 1] = quote.server
-	end
 	if setting("date", false) and quote.date then
 		details[#details + 1] = quote.date
 	end
@@ -417,9 +421,6 @@ local function card_spec(quote, style_key)
 	if quote.username and quote.username != quote.name then
 		details[#details + 1] = "@" .. quote.username
 	end
-	if setting("server", false) and quote.server then
-		details[#details + 1] = quote.server
-	end
 	if setting("date", false) and quote.date then
 		details[#details + 1] = quote.date
 	end
@@ -513,12 +514,11 @@ local function avatar_url(author, guild_id)
 	return $"{CDN}/embed/avatars/{(number >> 22) % 6}.png"
 end
 
-local function quote_from(message, channel_id)
+local function quote_from(message, channel_id, guild_id)
 	if type(message) != "table" or type(message.author) != "table" then
 		return nil
 	end
-	local guild_id = message.guild_id or astral.discord.channel_guild(channel_id)
-	local text = plain_text(message.content, guild_id)
+	local text = plain_text(message.content, mention_names(message, guild_id))
 	if text == "" then
 		return nil
 	end
@@ -527,7 +527,6 @@ local function quote_from(message, channel_id)
 	if cut then
 		text = text:sub(1, cut - 1)
 	end
-	local guild = guild_id and astral.discord.guild(guild_id)
 	local id = message.id
 	return {
 		text = text,
@@ -535,16 +534,20 @@ local function quote_from(message, channel_id)
 		username = message.author.username,
 		author_id = message.author.id or "0",
 		avatar = avatar_url(message.author, guild_id),
-		server = type(guild) == "table" and guild.name or nil,
 		date = id and astral.time.iso(astral.snowflake.timestamp(id), { local_time = true }):sub(1, 10) or nil,
 		channel_id = channel_id,
 		message_id = id,
 	}
 end
 
+-- A user mention in the text, which needs Discord's copy of the message for the name.
+local MENTION = "<@!?[%w]+>"
+
 local function load_message(channel_id, message_id, done)
 	local cached = astral.discord.raw_message(channel_id, message_id)
-	if type(cached) == "table" and type(cached.content) == "string" then
+	if type(cached) != "table" or type(cached.content) != "string" then
+		cached = nil
+	elseif not cached.content:find(MENTION) then
 		return done(cached)
 	end
 	-- User accounts can't fetch a single message by id ("Only bots can use this endpoint"), so ask
@@ -554,7 +557,8 @@ local function load_message(channel_id, message_id, done)
 		function(response)
 			local list = response.ok and astral.json.decode(response.body or "")
 			local message = type(list) == "table" and list[1]
-			done(type(message) == "table" and message.id == message_id and message or nil)
+			-- Without Discord's copy, the cached one still makes a card, with stand-in names.
+			done(type(message) == "table" and message.id == message_id and message or cached)
 		end
 	)
 end
@@ -815,13 +819,13 @@ local function has_text(node)
 end
 
 astral.ui.message_action(t("MAKE_QUOTE"), function(node)
-	local channel_id, message_id = node.channel_id, node.message_id
+	local channel_id, message_id, guild_id = node.channel_id, node.message_id, node.guild_id
 	load_message(channel_id, message_id, function(message)
 		if type(message) != "table" or type(message.author) != "table" then
 			astral.ui.toast(t("QUOTE_CARD"), t("LOAD_FAILED"))
 			return
 		end
-		local quote = quote_from(message, channel_id)
+		local quote = quote_from(message, channel_id, guild_id)
 		if not quote then
 			astral.ui.toast(t("QUOTE_CARD"), t("NOTHING_TO_QUOTE"))
 			return
