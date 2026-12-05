@@ -1,0 +1,18 @@
+[[plugins]]
+id = "rda.relationship-notifier"
+name = "Relationship Notifier"
+version = "0.2.0"
+description = "Tells you when a friend removes you, a friend request is cancelled, or you're removed from a server or group DM. Friends and servers are also checked for changes while you were away."
+icon = "UserCircleIcon"
+base = "plugins/relationship-notifier/"
+authors = [{ name = "nick", id = "347884694408265729" }, { name = "spin", id = "308440976723148800" }]
+
+[[plugins]]
+id = "rda.quote-card"
+name = "Quote Card"
+version = "0.2.0"
+min_api_version = "0.1.27"
+description = "Turns a message into a shareable quote image from its long-press menu, with a preview and a choice of styles before you send it."
+icon = "ImageIcon"
+base = "plugins/quote-card/"
+authors = [{ name = "spin", id = "308440976723148800" }]

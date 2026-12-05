@@ -1,0 +1,2 @@
+# Signed files must be served byte for byte as signed: never convert line endings.
+* -text

@@ -1,0 +1,23 @@
+id = "rda.quote-card"
+name = "Quote Card"
+description = "Turns a message into a shareable quote image from its long-press menu, with a preview and a choice of styles before you send it."
+version = "0.2.0"
+min_api_version = "0.1.27"
+icon = "ImageIcon"
+main = "main.lua"
+permissions = [
+	"ui.message_actions",
+	"discord.messages",
+	"discord.messages.content",
+	"discord.users",
+	"discord.members",
+	"discord.guilds",
+	"discord.api",
+	"network",
+	"ui.toasts",
+	"ui.dialogs",
+]
+
+[[authors]]
+name = "spin"
+id = "308440976723148800"

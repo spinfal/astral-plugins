@@ -1,0 +1,27 @@
+id = "rda.relationship-notifier"
+name = "Relationship Notifier"
+description = "Tells you when a friend removes you, a friend request is cancelled, or you're removed from a server or group DM. Friends and servers are also checked for changes while you were away."
+version = "0.2.0"
+icon = "UserCircleIcon"
+main = "main.lua"
+permissions = [
+	"events.gateway",
+	"events.lifecycle",
+	"net.discord",
+	"discord.api",
+	"discord.users",
+	"discord.guilds",
+	"discord.relationships",
+	"storage",
+	"ui.toasts",
+	"ui.notifications",
+	"ui.dialogs",
+]
+
+[[authors]]
+name = "nick"
+id = "347884694408265729"
+
+[[authors]]
+name = "spin"
+id = "308440976723148800"
