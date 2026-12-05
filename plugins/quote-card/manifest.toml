@@ -1,7 +1,7 @@
 id = "rda.quote-card"
 name = "Quote Card"
 description = "Turns a message into a shareable quote image from its long-press menu, with a preview and a choice of styles before you send it."
-version = "0.2.0"
+version = "0.2.1"
 min_api_version = "0.1.27"
 icon = "ImageIcon"
 main = "main.lua"

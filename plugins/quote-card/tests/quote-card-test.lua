@@ -150,8 +150,18 @@ astral = {
 			toasts[#toasts + 1] = content
 		end,
 		build = {
-			web = |source, fields| -> { type = "web", source = source, height = fields and fields.height },
-			image = |url, fields| -> { type = "image", url = url, height = fields and fields.height },
+			-- Discord's native sheets, which astral uses whenever it can, don't draw web items, so a
+			-- preview in one would simply be missing. The plugin must never build one.
+			web = function()
+				error("web items vanish from Discord's native sheets")
+			end,
+			image = |url, fields| -> {
+				type = "image",
+				url = url,
+				width = fields and fields.width,
+				height = fields and fields.height,
+				fit = fields and fields.fit,
+			},
 			text = |text| -> { type = "text", text = text },
 			heading = |text| -> { type = "heading", text = text },
 			buttons = |entries| -> { type = "buttons", buttons = entries },
@@ -187,6 +197,14 @@ local function full(spec)
 			if type(scaled[key]) == "number" then
 				scaled[key] *= 2
 			end
+		end
+		-- Undo the extra room previews give text lines.
+		if scaled.type == "text" and type(scaled.width) == "number" then
+			local original = scaled.width / 1.08
+			if scaled.align == "center" then
+				scaled.x += (scaled.width - original) / 2
+			end
+			scaled.width = original
 		end
 		copy.items[index] = scaled
 	end
@@ -266,8 +284,21 @@ assert(rects[1].h == first.height)
 
 -- The preview sheet shows the rendered PNG and every style.
 local spec = sheet()
-assert(spec.items[1].type == "web" and spec.items[1].source:find("data:image/png;base64,b64:500;", 1, true))
-assert(spec.items[1].height == math.floor(358 * first.height / first.width))
+assert(spec.items[1].type == "image" and spec.items[1].url:find("data:image/png;base64,b64:500;", 1, true) == 1)
+-- An image item without a width gets a narrow box from Discord's image view and is cropped to a
+-- strip of colour, so previews always say how wide they are and to fit the whole card.
+assert(spec.items[1].width == 340 and spec.items[1].fit == "contain")
+assert(spec.items[1].height == math.floor(340 * first.height / first.width))
+-- Text drawn at half size runs a little wider, so preview lines get room to spare instead of an
+-- ellipsis.
+local preview_text
+for _, item in ipairs(renders[#renders].items) do
+	if item.type == "text" and item.width and item.text != "“" then
+		preview_text = item
+		break
+	end
+end
+assert(math.abs(preview_text.width - 544 * 0.5 * 1.08) < 0.01, preview_text.width)
 local styles = find_item(spec, "buttons").buttons
 assert(#styles == 5 and styles[1].action == "style:classic" and styles[1].style == "secondary")
 assert(styles[2].action == "style:dark" and styles[2].style == "primary")
@@ -399,7 +430,7 @@ assert(not spec.footer[1].buttons[2].disabled)
 local total = 0
 for _, item in ipairs(spec.items) do
 	if item then
-		total += #(item.source or item.text or "")
+		total += #(item.url or item.text or "")
 	end
 end
 assert(total < 256 * 1024)
@@ -491,7 +522,8 @@ assert(updates == 1, "the sheet redraws when the image arrives")
 spec = sheet()
 -- The preview is Voids' hosted image, drawn natively: no size limit to fit under.
 assert(spec.items[1].type == "image" and spec.items[1].url == HOSTED)
-assert(spec.items[1].height == math.floor(358 * 630 / 1200))
+assert(spec.items[1].width == 340 and spec.items[1].fit == "contain")
+assert(spec.items[1].height == math.floor(340 * 630 / 1200))
 assert(not spec.footer[1].buttons[2].disabled)
 requests, puts = {}, {}
 request_responses = { { ok = true, body = "attachments" }, { ok = true } }
@@ -535,7 +567,7 @@ voids_ok = false
 count = #renders
 action(node("c1", "m1", "x"))
 spec = sheet()
-assert(spec.items[1].type == "web" and spec.items[2].text == "SERVICE_FAILED")
+assert(spec.items[1].type == "image" and spec.items[1].url:find("^data:image/png") and spec.items[2].text == "SERVICE_FAILED")
 assert(#renders == count + 1 and full(renders[#renders]).width == 960, "the offline classic card")
 requests, puts = {}, {}
 request_responses = { { ok = true, body = "attachments" }, { ok = true } }
@@ -547,7 +579,7 @@ voids_ok = true
 values.service = false
 local calls = #voids_calls
 action(node("c1", "m1", "x"))
-assert(#voids_calls == calls and sheet().items[1].type == "web")
+assert(#voids_calls == calls and sheet().items[1].type == "image" and sheet().items[1].url:find("^data:image/png"))
 values.service = nil
 
 -- Opening on another style asks Voids only once Classic is picked.

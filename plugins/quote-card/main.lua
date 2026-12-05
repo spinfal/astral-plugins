@@ -20,8 +20,10 @@ local MAX_UPLOAD = 1024 * 1024
 local FILE_NAME = "quote.png"
 -- Room for the rest of the sheet under astral's 256 KiB limit.
 local PREVIEW_LIMIT = 200 * 1024
--- About how wide the preview is in the sheet, in points.
-local PREVIEW_WIDTH = 358
+-- How wide the preview is in the sheet, in points: inside the sheet's margins on any iPhone.
+local PREVIEW_WIDTH = 340
+-- Text drawn small runs a little wider than at full size, so preview lines get this much more room.
+local PREVIEW_TEXT_ROOM = 1.08
 -- Classic cards come from the Voids "Make it a Quote" API, which draws them with the real avatar and
 -- hosts the result. A hosted link previews natively in the sheet: a card with a real photo is often
 -- over 300 KB, more than a sheet can carry inline.
@@ -469,6 +471,13 @@ local function shrunk(spec, factor)
 				scaled[key] *= factor
 			end
 		end
+		if scaled.type == astral.ImageItemType.Text and type(scaled.width) == "number" then
+			local extra = scaled.width * (PREVIEW_TEXT_ROOM - 1)
+			if scaled.align == "center" then
+				scaled.x -= extra / 2
+			end
+			scaled.width += extra
+		end
 		copy.items[index] = scaled
 	end
 	return copy
@@ -647,15 +656,11 @@ end
 
 -- The preview sheet ------------------------------------------------------------
 
-local function preview_html(png)
-	return '<html><body style="margin:0;background:transparent">'
-		.. '<img style="width:100%;height:auto;display:block;border-radius:12px" src="data:image/png;base64,'
-		.. astral.base64.encode(png)
-		.. '"></body></html>'
-end
-
-local function fits_in_sheet(html)
-	return html and #html <= PREVIEW_LIMIT and html or nil
+-- Discord's native sheets, which astral uses whenever it can, don't draw web items, so a preview is
+-- an image item with the PNG embedded. Nothing when it's too big for astral's 256 KiB sheet limit.
+local function embedded(png)
+	local url = "data:image/png;base64," .. astral.base64.encode(png)
+	return #url <= PREVIEW_LIMIT and url or nil
 end
 
 -- astral's mount redraws the sheet after every action handler returns, and redrawing a closed sheet
@@ -676,15 +681,15 @@ local function open_preview(quote)
 	local remote
 	local view
 
-	-- What to show and send for a style: { html or url, width, height }, "loading", or nil.
+	-- What to show and send for a style: { url, width, height, hosted }, "loading", or nil. `url`
+	-- is the preview (nil when too big to show), and `hosted` marks a Voids image to send as is.
 	local function drawn(style_key)
 		if style_key == "classic" and use_service and remote != false then
 			return remote or "loading"
 		end
 		if cache[style_key] == nil then
 			local png, spec = render_preview(quote, style_key)
-			cache[style_key] = png and { html = fits_in_sheet(preview_html(png)), width = spec.width, height = spec.height }
-				or false
+			cache[style_key] = png and { url = embedded(png), width = spec.width, height = spec.height } or false
 		end
 		return cache[style_key] or nil
 	end
@@ -695,7 +700,7 @@ local function open_preview(quote)
 		end
 		remote = "loading"
 		fetch_voids(quote, function(url)
-			remote = url and { url = url, width = VOIDS_WIDTH, height = VOIDS_HEIGHT } or false
+			remote = url and { url = url, width = VOIDS_WIDTH, height = VOIDS_HEIGHT, hosted = true } or false
 			if view then
 				-- The sheet may have been closed meanwhile.
 				pcall(view.update, {})
@@ -708,12 +713,15 @@ local function open_preview(quote)
 			return astral.ui.build.text(t("LOADING"))
 		elseif not card then
 			return astral.ui.build.text(t("RENDER_FAILED"))
-		elseif card.url then
-			return astral.ui.build.image(card.url, { height = math.floor(PREVIEW_WIDTH * card.height / card.width) })
-		elseif not card.html then
+		elseif not card.url then
 			return astral.ui.build.text(t("PREVIEW_UNAVAILABLE"))
 		end
-		return astral.ui.build.web(card.html, { height = math.floor(PREVIEW_WIDTH * card.height / card.width) })
+		-- Without a width, Discord's image view picks a narrow box and crops the card to a strip.
+		return astral.ui.build.image(card.url, {
+			width = PREVIEW_WIDTH,
+			height = math.floor(PREVIEW_WIDTH * card.height / card.width),
+			fit = "contain",
+		})
 	end
 
 	if initial_style == "classic" then
@@ -772,7 +780,7 @@ local function open_preview(quote)
 				return nil
 			end
 			close_later(sheet)
-			if card.url then
+			if card.hosted then
 				-- Voids already made the final image.
 				download(card.url, function(png)
 					if png then
